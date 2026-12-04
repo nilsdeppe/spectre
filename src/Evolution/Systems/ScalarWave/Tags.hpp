@@ -13,8 +13,18 @@
 #include "DataStructures/DataBox/Tag.hpp"
 #include "DataStructures/Tensor/TypeAliases.hpp"
 #include "Evolution/Systems/ScalarWave/TagsDeclarations.hpp"
+#include "Options/String.hpp"
 
 class DataVector;
+
+namespace ScalarWave::OptionTags {
+struct ScalarMassSQ {  // the input-file entry
+  using type = double;
+  static constexpr Options::String help{
+      "Square of the mass of the scalar field"};
+  static type lower_bound() { return 0.0; }  // mass^2 >= 0
+};
+}  // namespace ScalarWave::OptionTags
 
 namespace ScalarWave::Tags {
 /*!
@@ -47,6 +57,15 @@ struct Phi : db::SimpleTag {
 
 struct ConstraintGamma2 : db::SimpleTag {
   using type = Scalar<DataVector>;
+};
+
+struct ScalarMass : db::SimpleTag {
+  using type = double;
+  using option_tags = tmpl::list<OptionTags::ScalarMassSQ>;
+  static constexpr bool pass_metavariables = false;
+  static double create_from_options(const double mass_sq) {
+    return std::sqrt(mass_sq);
+  }
 };
 
 /*!
@@ -116,6 +135,11 @@ struct EnergyDensity : db::SimpleTag {
 template <size_t Dim>
 struct MomentumDensity : db::SimpleTag {
   using type = tnsr::i<DataVector, Dim, Frame::Inertial>;
+};
+
+/// The mass potential of the scalar wave
+struct MassPotential : db::SimpleTag {
+  using type = Scalar<DataVector>;
 };
 
 }  // namespace ScalarWave::Tags

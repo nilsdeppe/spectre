@@ -18,6 +18,7 @@ set(LIBRARY_SOURCES
   Test_Equations.cpp
   Test_FilledSpherePowerMonitor.cpp
   Test_MomentumDensity.cpp
+  Test_MassPotential.cpp
   Test_SphericalShellPowerMonitor.cpp
   Test_System.cpp
   Test_Tags.cpp
