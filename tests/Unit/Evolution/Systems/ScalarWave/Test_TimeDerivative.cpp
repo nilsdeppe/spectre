@@ -68,9 +68,11 @@ void check_du_dt(const size_t npts, const double time) {
   }();
 
   auto local_check_du_dt = [&npts, &time, &solution, &x](
-                               const double gamma2, const double constraint) {
+                               const double gamma2, const double constraint,
+                               const double scalarmass) {
     auto box = db::create<db::AddSimpleTags<
         ScalarWave::Tags::ConstraintGamma2, ConstraintGamma2Copy,
+        ScalarWave::Tags::ScalarMass, ScalarWave::Tags::Psi,
         Tags::dt<ScalarWave::Tags::Psi>, Tags::dt<ScalarWave::Tags::Pi>,
         Tags::dt<ScalarWave::Tags::Phi<Dim>>, ScalarWave::Tags::Pi,
         ScalarWave::Tags::Phi<Dim>,
@@ -79,8 +81,8 @@ void check_du_dt(const size_t npts, const double time) {
         Tags::deriv<ScalarWave::Tags::Phi<Dim>, tmpl::size_t<Dim>,
                     Frame::Inertial>>>(
         Scalar<DataVector>(pow<Dim>(npts), gamma2),
-        Scalar<DataVector>(pow<Dim>(npts), 0.0),
-        Scalar<DataVector>(pow<Dim>(npts), 0.0),
+        Scalar<DataVector>(pow<Dim>(npts), 0.0), scalarmass,
+        solution.psi(x, time), Scalar<DataVector>(pow<Dim>(npts), 0.0),
         Scalar<DataVector>(pow<Dim>(npts), 0.0),
         tnsr::i<DataVector, Dim, Frame::Inertial>(pow<Dim>(npts), 0.0),
         Scalar<DataVector>(-1.0 * solution.dpsi_dt(x, time).get()),
@@ -124,7 +126,8 @@ void check_du_dt(const size_t npts, const double time) {
                           solution.dpsi_dt(x, time));
     CHECK_ITERABLE_APPROX(
         db::get<Tags::dt<ScalarWave::Tags::Pi>>(box),
-        Scalar<DataVector>(-1.0 * solution.d2psi_dt2(x, time).get()));
+        Scalar<DataVector>(-1.0 * solution.d2psi_dt2(x, time).get() +
+                           square(scalarmass) * solution.psi(x, time).get()));
     CHECK_ITERABLE_APPROX(
         db::get<Tags::dt<ScalarWave::Tags::Phi<Dim>>>(box),
         add_scalar_to_tensor_components(solution.d2psi_dtdx(x, time),
@@ -132,20 +135,20 @@ void check_du_dt(const size_t npts, const double time) {
   };
 
   // Test with constraint damping parameter set to zero
-  local_check_du_dt(0.0, 0.0);
-  local_check_du_dt(0.0, 100.0);
-  local_check_du_dt(0.0, -998.0);
+  local_check_du_dt(0.0, 0.0, 0.0);
+  local_check_du_dt(0.0, 100.0, 1.0);
+  local_check_du_dt(0.0, -998.0, 0.1);
 
   // Test with constraint satisfied but nonzero constraint damping parameter
-  local_check_du_dt(10.0, 0.0);
-  local_check_du_dt(-4.3, 0.0);
+  local_check_du_dt(10.0, 0.0, 0.0);
+  local_check_du_dt(-4.3, 0.0, 0.0);
 
   // Test with one-index constraint NOT satisfied and nonzero constraint
   // damping parameter
-  local_check_du_dt(10.0, 10.9);
-  local_check_du_dt(1.2, -77.0);
-  local_check_du_dt(-10.9, 43.0);
-  local_check_du_dt(-90.0, -56.0);
+  local_check_du_dt(10.0, 10.9, 0.0);
+  local_check_du_dt(1.2, -77.0, 0.0);
+  local_check_du_dt(-10.9, 43.0, 0.0);
+  local_check_du_dt(-90.0, -56.0, 0.0);
 }
 }  // namespace
 

@@ -37,6 +37,7 @@
 #include "Evolution/Systems/ScalarWave/EnergyDensity.hpp"
 #include "Evolution/Systems/ScalarWave/Equations.hpp"
 #include "Evolution/Systems/ScalarWave/Initialize.hpp"
+#include "Evolution/Systems/ScalarWave/MassPotential.hpp"
 #include "Evolution/Systems/ScalarWave/MomentumDensity.hpp"
 #include "Evolution/Systems/ScalarWave/System.hpp"
 #include "IO/Observer/Actions/RegisterEvents.hpp"
@@ -166,6 +167,7 @@ struct EvolutionMetavars {
                    typename deriv_compute::type::tags_list, error_tags>,
       ScalarWave::Tags::EnergyDensityCompute<volume_dim>,
       ScalarWave::Tags::MomentumDensityCompute<volume_dim>,
+      ScalarWave::Tags::MassPotentialCompute,
       ScalarWave::Tags::OneIndexConstraintCompute<volume_dim>,
       ScalarWave::Tags::TwoIndexConstraintCompute<volume_dim>,
       ::Tags::PointwiseL2NormCompute<

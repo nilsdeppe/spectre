@@ -32,6 +32,7 @@ namespace Actions {
 /// - Modifies: nothing
 template <size_t Dim>
 struct InitializeConstraints {
+  using const_global_cache_tags = tmpl::list<ScalarWave::Tags::ScalarMass>;
   using simple_tags = tmpl::list<ScalarWave::Tags::ConstraintGamma2>;
 
   using compute_tags = tmpl::list<>;

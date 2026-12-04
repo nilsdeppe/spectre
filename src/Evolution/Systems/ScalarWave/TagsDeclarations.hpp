@@ -19,6 +19,7 @@ template <size_t Dim, typename Frame = Frame::Inertial>
 struct Phi;
 
 struct ConstraintGamma2;
+struct ScalarMass;  // for mass scalar wave
 
 template <size_t Dim>
 struct OneIndexConstraint;
@@ -41,4 +42,6 @@ template <size_t Dim>
 struct EnergyDensity;
 template <size_t Dim>
 struct MomentumDensity;
+
+struct MassPotential;
 }  // namespace ScalarWave::Tags

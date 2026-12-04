@@ -15,6 +15,7 @@ spectre_target_sources(
   Equations.cpp
   FilledSpherePowerMonitor.cpp
   MomentumDensity.cpp
+  MassPotential.cpp
   SpectralFilter.cpp
   SphericalShellPowerMonitor.cpp
   TimeDerivative.cpp
@@ -32,6 +33,7 @@ spectre_target_headers(
   FilledSpherePowerMonitor.hpp
   Initialize.hpp
   MomentumDensity.hpp
+  MassPotential.hpp
   SphericalShellPowerMonitor.hpp
   System.hpp
   Tags.hpp
