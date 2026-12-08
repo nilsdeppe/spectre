@@ -46,10 +46,12 @@ elsewhere.
 
 [If clang-tidy ran, or was requested and skipped:]
 #### clang-tidy
+[If it ran: "Build directory: `build-...`"]
 [Findings, "No issues.", or the reason it was skipped]
 
 [If coverage ran, or was requested and skipped:]
 #### Code Coverage (changed lines)
+[If it ran: "Build directory: `build-...`"]
 [Uncovered changed lines per file, "All changed lines are covered by tests.",
 or the reason it was skipped]
 [Files with no test target: "Coverage not checked: file1.cpp, file2.hpp (no test

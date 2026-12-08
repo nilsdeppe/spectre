@@ -7,33 +7,32 @@ These steps run in the main checkout, which is at the reviewed code: either
 local mode, or PR mode with the PR head already checked out. Never stash or
 check out another branch here.
 
+`BUILD` is the build directory chosen for coverage in "Build directory" of
+`SKILL.md`: it compiles the changed files and is configured with
+`-DCOVERAGE=ON`.
+
 ### 6a. Prerequisites & Build Verification
 
-1. Check `build/compile_commands.json` exists. If missing, skip with: "Coverage
-   requires a configured build directory."
-2. Check `build/CMakeCache.txt` for `COVERAGE:BOOL=ON`. If not found, skip with:
-   "Build not compiled with -DCOVERAGE=ON. Rebuild with
-   `cmake -DCOVERAGE=ON ..` to enable coverage."
-3. Check `lcov` is available.
-4. **Verify the gcov wrapper is functional.** For Clang builds,
-   `build/llvm-gcov.sh` may contain `LLVM_COV_BIN-NOTFOUND` if `llvm-cov` was
+1. Check `lcov` is available.
+2. **Verify the gcov wrapper is functional.** For Clang builds,
+   `"$BUILD"/llvm-gcov.sh` may contain `LLVM_COV_BIN-NOTFOUND` if `llvm-cov` was
    not found at CMake configure time. Check:
    ```bash
-   grep "NOTFOUND" build/llvm-gcov.sh
+   grep "NOTFOUND" "$BUILD"/llvm-gcov.sh
    ```
    If found, locate the correct binary and fix the wrapper in-place:
    ```bash
    LLVM_VER=$(clang++ --version | grep -oP '\d+' | head -1)
    LLVM_COV=$(which llvm-cov-${LLVM_VER} 2>/dev/null || which llvm-cov)
-   printf '#!/bin/bash\nexec %s gcov "$@"\n' "$LLVM_COV" > build/llvm-gcov.sh
-   chmod +x build/llvm-gcov.sh
+   printf '#!/bin/bash\nexec %s gcov "$@"\n' "$LLVM_COV" > "$BUILD"/llvm-gcov.sh
+   chmod +x "$BUILD"/llvm-gcov.sh
    ```
-5. Determine the gcov tool and **always use its absolute path** to avoid lcov
+3. Determine the gcov tool and **always use its absolute path** to avoid lcov
    failing with "No such file or directory" when it resolves relative paths
    from a different working directory:
-   - Clang: `GCOV=$(realpath build/llvm-gcov.sh)`
+   - Clang: `GCOV=$(realpath "$BUILD"/llvm-gcov.sh)`
    - GNU: `GCOV=$(which gcov)`
-6. **Verify objects are instrumented.** Pick one `.o` file for a changed source
+4. **Verify objects are instrumented.** Pick one `.o` file for a changed source
    and check it has coverage symbols:
    ```bash
    nm <path/to/the_file.cpp.o> 2>/dev/null | grep -c "__llvm_gcov_ctr\|__gcov_"
@@ -41,7 +40,7 @@ check out another branch here.
    If the count is 0, objects were compiled before coverage was enabled —
    rebuild the relevant test targets:
    ```bash
-   cmake --build build --target <TestTarget> -- -j$(nproc)
+   cmake --build "$BUILD" --target <TestTarget> -- -j$(nproc)
    ```
    Re-check instrumentation after the rebuild. If still 0, skip coverage with:
    "Objects lack coverage instrumentation even after rebuild. Check that the
@@ -54,21 +53,21 @@ For each changed C++ file under `src/`:
    "Test_...")` to find the test binary name. Test naming is NOT a simple
    transform (e.g., `Test_DomainCreators`, `Test_EllipticDG`, `Test_DgSubcell`),
    so CMakeLists.txt parsing is required.
-3. Verify each binary exists in `build/bin/`. If not, build it: `cmake --build
-   build --target <Target> -- -j$(nproc)`
+3. Verify each binary exists in `"$BUILD"/bin/`. If not, build it:
+   `cmake --build "$BUILD" --target <Target> -- -j$(nproc)`
 4. If >5 unique test targets, ask the user before proceeding.
 
 ### 6c. Run tests and capture coverage
 For each test target (using `$GCOV` absolute path from Step 6a):
 ```bash
-lcov --gcov-tool $GCOV --directory build/ --zerocounters
-build/bin/<TestTarget>
+lcov --gcov-tool $GCOV --directory "$BUILD" --zerocounters
+"$BUILD"/bin/<TestTarget>
 lcov --gcov-tool $GCOV --capture --rc lcov_branch_coverage=0 \
-  --directory build/ --output-file /tmp/coverage_<TestTarget>.info
+  --directory "$BUILD" --output-file /tmp/coverage_<TestTarget>.info
 ```
 After the lcov capture, verify `.gcda` files were actually produced:
 ```bash
-find build/ -name "*.gcda" | grep -q .
+find "$BUILD" -name "*.gcda" | grep -q .
 ```
 If no `.gcda` files are found, report:
 > "No coverage data files (.gcda) generated. Possible causes: (1) objects were
