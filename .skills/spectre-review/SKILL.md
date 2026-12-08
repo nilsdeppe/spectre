@@ -20,10 +20,17 @@ Parse `$ARGUMENTS`:
   `gh pr view <N> --repo sxs-collaboration/spectre --json
   title,body,headRefName,baseRefName,headRefOid`
   Then set up the review root as described in "PR mode: review root" below.
-- **No number**: Local mode. Use `git diff develop...HEAD` for committed
-  changes, plus `git diff` and `git diff --cached` for uncommitted changes. If
-  no diff, fall back to `git diff HEAD~1`. The review root is the repository
-  top level.
+- **No number**: Local mode. First find the base, the commit where the branch
+  left upstream `develop` (the local `develop` is often behind it):
+  ```
+  git fetch https://github.com/sxs-collaboration/spectre.git develop &&
+    git merge-base HEAD FETCH_HEAD
+  ```
+  `BASE` below is the printed commit. If this fails, use the output of
+  `git merge-base HEAD develop` and keep a note for the report. Use
+  `git diff $BASE HEAD` for committed changes, plus `git diff` and
+  `git diff --cached` for uncommitted changes. If no diff, fall back to
+  `git diff HEAD~1`. The review root is the repository top level.
 - **"clang-tidy" present**: Enable the clang-tidy step.
 - **"coverage" present**: Enable the targeted code coverage step.
 
@@ -33,11 +40,10 @@ files the diff adds (`new file mode`) and deletes (`deleted file mode`). Count
 a renamed file (`rename from`, `rename to`) as deleted at its old path and
 added at its new path.
 
-In local mode, also save `git diff -U0 $(git merge-base develop HEAD)` as the
-**format diff**: one diff of the working tree against the merge-base, so its
-line numbers match the files. If the diff fell back to `git diff HEAD~1`, the
-format diff is `git diff -U0 HEAD~1`. In PR mode the format diff is the PR
-diff.
+In local mode, also save `git diff -U0 $BASE` as the **format diff**: one
+diff of the working tree against the base, so its line numbers match the
+files. If the diff fell back to `git diff HEAD~1`, the format diff is
+`git diff -U0 HEAD~1`. In PR mode the format diff is the PR diff.
 
 Create a task list tracking all review steps.
 
@@ -101,7 +107,8 @@ isort --check-only --diff FILEPATH
 
 Run the checks that SpECTRE CI runs on the changed files, then check by hand
 only what no script checks. Report the output of the scripts as is: CI keeps
-`develop` clean, so their failures in changed files come from the diff.
+upstream `develop` clean, so their failures in changed files come from the
+diff.
 
 ### File checks (`tools/CheckFiles.sh`)
 From the review root, run the main checkout's copy of the script (the PR's
