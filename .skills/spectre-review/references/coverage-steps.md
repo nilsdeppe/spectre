@@ -84,7 +84,10 @@ Then skip remaining coverage steps (but still run Step 6e).
    /tmp/coverage_merged.info`
 2. Extract only changed source files: `lcov --extract /tmp/coverage_merged.info
    '<abs-path-to-file>' ... -o /tmp/coverage_filtered.info`
-3. Parse `DA:<line>,<count>` entries from the filtered .info file
+3. Parse `DA:<line>,<count>` entries from the filtered .info file. List each
+   changed source file that has no `DA` entries at all: no test that ran
+   compiled or executed it (e.g. a header that no test includes), so its
+   lines are not known to be covered. Do not count it as covered.
 4. Cross-reference with diff hunk headers: only report lines that are both NEW
    in the diff AND have execution_count == 0. **Use new-file line numbers from
    the diff** — these match the files on disk. Do not use base-branch line
