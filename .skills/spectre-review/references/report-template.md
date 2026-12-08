@@ -14,7 +14,7 @@ skipped (no math or tests in the diff)]
 **Verification**: N findings checked, X confirmed, Y refuted, Z unverified
 
 #### Formatting
-[clang-format / black / isort changes, or "No formatting issues."]
+[clang-format-diff / black / isort changes, or "No formatting issues."]
 
 #### Critical Issues
 N. **Description** `file:line`
@@ -33,7 +33,13 @@ N. **Description** `file:line`
 N. One line each, numbered.
 
 #### CI Pre-Check Warnings
-[Issues that CI will flag, or "None."]
+[Output of tools/CheckFiles.sh and tools/CheckCommits.sh, and the findings of
+the checks by hand, or "None."]
+
+[If any:]
+#### Possibly Untested New Files
+No `tests/Unit/.../Test_<Name>.cpp` for: [files]. Check that these are tested
+elsewhere.
 
 [If clang-tidy ran, or was requested and skipped:]
 #### clang-tidy

@@ -28,7 +28,16 @@ Parse `$ARGUMENTS`:
 - **"coverage" present**: Enable the targeted code coverage step.
 
 Save the diff. Extract the list of changed files categorized by type (C++
-`.cpp/.hpp/.tpp`, Python `.py`, CMake `CMakeLists.txt`, other).
+`.cpp/.hpp/.tpp`, Python `.py`, CMake `CMakeLists.txt`, other), and note which
+files the diff adds (`new file mode`) and deletes (`deleted file mode`). Count
+a renamed file (`rename from`, `rename to`) as deleted at its old path and
+added at its new path.
+
+In local mode, also save `git diff -U0 $(git merge-base develop HEAD)` as the
+**format diff**: one diff of the working tree against the merge-base, so its
+line numbers match the files. If the diff fell back to `git diff HEAD~1`, the
+format diff is `git diff -U0 HEAD~1`. In PR mode the format diff is the PR
+diff.
 
 Create a task list tracking all review steps.
 
@@ -72,11 +81,14 @@ findings and in the report, give paths relative to the repository top level
 Run these on the files under the review root.
 
 ### C++ (clang-format)
-For each changed C++ file:
-1. Parse diff hunk headers (`@@ +START,COUNT @@`) to get changed line ranges
-2. Expand each range by +/-4 lines (clamped to file bounds)
-3. Run: `clang-format -style=file --lines=START:END [--lines=...] FILEPATH`
-4. Diff against original. Collect any formatting differences.
+From the review root, run `clang-format-diff` on the format diff of Step 1. It
+formats only the changed lines and prints what it would change:
+```
+clang-format-diff -p1 -iregex '.*\.(cpp|hpp|tpp)' < FORMAT_DIFF
+```
+If `clang-format-diff` is not on the `PATH`, use `clang-format-diff-<major>`
+with the major version of `clang-format --version`. If neither exists, report
+"clang-format skipped: clang-format-diff not found".
 
 ### Python (black + isort)
 For each changed `.py` file (excluding `external/`):
@@ -87,52 +99,46 @@ isort --check-only --diff FILEPATH
 
 ## Step 3: CI Pre-Checks on Changed Files (run in parallel)
 
-Check each changed file (under the review root) for issues that SpECTRE CI
-(`tools/FileTestDefs.sh`, `tools/CheckFiles.sh`) will flag. Only check
-lines/patterns introduced in the diff, not pre-existing issues.
+Run the checks that SpECTRE CI runs on the changed files, then check by hand
+only what no script checks. Report the output of the scripts as is: CI keeps
+`develop` clean, so their failures in changed files come from the diff.
 
-**All files**: lines >80 chars (excluding URLs, NOLINT, #include, \snippet,
-\image, \link, import); missing MIT license header; no final newline; tabs;
-trailing whitespace; carriage returns
+### File checks (`tools/CheckFiles.sh`)
+From the review root, run the main checkout's copy of the script (the PR's
+copy may not accept file arguments yet). `ROOT` is the top level of the main
+checkout (`git rev-parse --show-toplevel` run there):
+```
+"$ROOT/tools/CheckFiles.sh" FILE... | sed 's/\x1b\[[0-9;]*[mK]//g'
+```
+Pass the changed files that still exist, plus the `CMakeLists.txt` of each
+directory that has a deleted C++ file (including the old path of a renamed
+one). The script runs the same checks as CI (line length, license,
+whitespace, banned patterns, C++ files missing from or spurious in
+`CMakeLists.txt`, TODO comments, and more) and skips the files that CI skips.
+No output means no issues.
 
-**C++ files (.cpp/.hpp/.tpp)**:
-- Missing `#pragma once` in headers
-- `#include <iostream>` -> use `Parallel/Printf/Printf.hpp`
-- `#include <lrtslock.h>` -> use `<converse.h>`
-- `std::enable_if` -> use `requires`
-- `namespace _details` -> use `_detail`
-- `struct TD;` / `class TD;` (debug artifacts)
-- `.ckLocal()` -> `Parallel::local()`
-- `.ckLocalBranch()` -> `Parallel::local_branch()`
-- `return Py_None;` -> `Py_RETURN_NONE`
-- Text after `/*!` on same line
-- `Ls` abbreviation -> use `List`
-- Doxygen (`///` or `/*!`) in `.cpp` files (only use `//` comments in cpp)
-- Top-level `const` on value parameters in function declarations (`.hpp`) ->
-  remove `const` from the declaration (keep in definition)
-- TODO/FIXME comments (not allowed)
+### Possibly untested new files
+For each C++ file that the diff adds under `src/` (except in `Executables/`
+and `Python/` directories), check whether
+`tests/Unit/<same path>/Test_<Name>.cpp` exists under the review root, e.g.
+`src/Foo/Bar.hpp` -> `tests/Unit/Foo/Test_Bar.cpp`. A `.hpp` and `.cpp` pair
+needs one test. This is a hint, not a CI check: many files, such as
+`Factory.hpp` or `TagsDeclarations.hpp`, are tested through other files.
 
-**Test files**:
-- `TEST_CASE` instead of `SPECTRE_TEST_CASE`
-- `Approx(` instead of `approx`
+### Commit messages (local mode only)
+Run `tools/CheckCommits.sh`. It flags commits whose message starts with
+fixup, wip, fixme, deleteme, rebaseme, testing, or rebase.
 
-**CMake**: New C++ files in a directory must be listed in that directory's
-CMakeLists.txt; removed files must be removed; entries should be alphabetical.
-
-**LLM Comments**: Identify comments that seem like notes from a coding agent
-during its thinking process.
-
-### Include Order (C++ files in diff)
-Verify:
-1. (Tests) `"Framework/TestingFramework.hpp"` first, then blank line
-2. (`.cpp` with `.hpp`) Corresponding `.hpp`, then blank line
-3. STL/external `<headers>` alphabetical
-4. Blank line
-5. SpECTRE `"headers"` alphabetical
-
-### Commit Messages (local mode only)
-Check no commit starts with (case-insensitive): fixup, wip, fixme, deleteme,
-rebaseme, testing, rebase.
+### Checks by hand
+Check only the lines that the diff introduces:
+- **Include order** in C++ files: (tests) `"Framework/TestingFramework.hpp"`
+  first, then a blank line; (`.cpp` with a `.hpp`) the corresponding `.hpp`
+  first, then a blank line; then STL/external `<headers>`, a blank line, and
+  SpECTRE `"headers"`. clang-format sorts the headers within each block.
+- **Top-level `const`** on value parameters in function declarations in
+  `.hpp` files: remove it from the declaration (keep it in the definition).
+- **LLM comments**: comments that seem like notes from a coding agent during
+  its thinking process.
 
 ## Step 4: Code Review (Parallel Agents)
 
@@ -177,9 +183,6 @@ Instructions for the agent:
   race conditions, incorrect template instantiations, virtual inheritance issues
   (most-derived must init virtual bases)
 - Check that new/changed public API in `.hpp` files has Doxygen documentation
-- Check that new source files have corresponding tests (`src/Foo/Bar.hpp` ->
-  `tests/Unit/Foo/Test_Bar.cpp`)
-- Check that new `.cpp`/`.hpp` files are listed in their `CMakeLists.txt`
 - Only flag issues introduced by the diff
 - For each finding: `file:line`, severity, realistic failure scenario,
   explanation
@@ -268,9 +271,9 @@ Instructions for the agent:
   `important` if the changed physics code has no test that would catch a sign
   or factor error at all; never `critical`. A mismatch between the code and a
   documented equation gets a severity like any other issue.
-- Do not report generic bugs, floating-point stability, missing test files,
-  missing Doxygen, or missing CMake entries (Agent B), or violations of the
-  code rules reference (Agent A).
+- Do not report generic bugs, floating-point stability, or missing Doxygen
+  (Agent B), violations of the code rules reference (Agent A), or missing
+  test files or CMake entries (Step 3).
 - For each finding: `file:line`, severity, realistic failure scenario,
   explanation, and what the code is compared with (the Doxygen `file:line`,
   or the paper's arXiv ID and equation number or `\label`)
@@ -304,10 +307,9 @@ exactly.
 
 ## Step 7: Self-Review Prune
 
-Combine the findings of Steps 3 and 4. The output of the tools in Steps 2, 5,
-and 6 (clang-format, black, isort, clang-tidy, coverage) is not pruned; it
-goes to the report as is. Review each finding and REMOVE only clear
-non-issues:
+Combine the findings of the checks by hand in Step 3 and of Step 4. The
+output of tools and scripts (Steps 2, 3, 5, and 6) is not pruned; it goes to
+the report as is. Review each finding and REMOVE only clear non-issues:
 - False positives (pattern match that isn't the actual flagged issue)
 - Pre-existing issues not introduced by this diff, except missing includes
 - Issues suppressed by `// NOLINT(...)` comments
@@ -322,10 +324,11 @@ below 50.
 
 ## Step 8: Verify Findings
 
-The findings to verify are those of Step 3 and Step 4 that survived Step 7.
-Output of tools (clang-format, black, isort, clang-tidy, coverage) is not
-verified; it goes to the report as is. If there are no findings to verify,
-skip this step.
+The findings to verify are those of the checks by hand in Step 3 and of
+Step 4 that survived Step 7. Output of tools and scripts (clang-format-diff,
+black, isort, `tools/CheckFiles.sh`, `tools/CheckCommits.sh`, the
+untested-file hint, clang-tidy, coverage) is not verified; it goes to the
+report as is. If there are no findings to verify, skip this step.
 
 Spawn one fresh agent using the same model that ran the review agents in Step 4
 (do not select a cheaper or smaller model: a weaker critic prunes real issues
