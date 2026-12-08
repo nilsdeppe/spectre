@@ -11,6 +11,9 @@ check out another branch here.
 `SKILL.md`: it compiles the changed files and is configured with
 `-DCOVERAGE=ON`.
 
+Build with `-j <number_of_cores>`, where `number_of_cores` is set in
+`AGENTS.local.md`, otherwise 2. Never use `nproc`: the machine may be shared.
+
 ### 6a. Prerequisites & Build Verification
 
 1. Check `lcov` is available.
@@ -40,7 +43,7 @@ check out another branch here.
    If the count is 0, objects were compiled before coverage was enabled —
    rebuild the relevant test targets:
    ```bash
-   cmake --build "$BUILD" --target <TestTarget> -- -j$(nproc)
+   cmake --build "$BUILD" --target <TestTarget> -j <number_of_cores>
    ```
    Re-check instrumentation after the rebuild. If still 0, skip coverage with:
    "Objects lack coverage instrumentation even after rebuild. Check that the
@@ -54,7 +57,7 @@ For each changed C++ file under `src/`:
    transform (e.g., `Test_DomainCreators`, `Test_EllipticDG`, `Test_DgSubcell`),
    so CMakeLists.txt parsing is required.
 3. Verify each binary exists in `"$BUILD"/bin/`. If not, build it:
-   `cmake --build "$BUILD" --target <Target> -- -j$(nproc)`
+   `cmake --build "$BUILD" --target <Target> -j <number_of_cores>`
 4. If >5 unique test targets, ask the user before proceeding.
 
 ### 6c. Run tests and capture coverage
