@@ -287,6 +287,33 @@ Instructions for the agent:
 - Also return the papers fetched, those that could not be read, and those
   cited but not fetched.
 
+### Build directory (for Steps 5 and 6)
+
+Steps 5 and 6 need a build directory of the main checkout. Choose one for each
+step that will run (requested, and not skipped for a worktree review root or,
+for Step 5, for having no changed `.cpp` file), before starting the steps. Do
+not assume `build/`: build directories are named `build*` (e.g.
+`build-<preset>`), and there may be several. The candidates are the
+directories `"$ROOT"/build*/` that:
+- were configured from this checkout:
+  `grep -qxF "CMAKE_HOME_DIRECTORY:INTERNAL=$ROOT" <dir>/CMakeCache.txt`;
+- have a `compile_commands.json`. If the diff changes `.cpp` files, it must
+  list at least one of them
+  (`grep -qF "$ROOT/<path>" <dir>/compile_commands.json`);
+- for Step 6 only: have `COVERAGE:BOOL=ON` in their `CMakeCache.txt`.
+
+Then:
+- If there is no candidate, skip the step and report why: "no build*/
+  directory of this checkout compiles the changed files" or "no build*/
+  directory of this checkout that compiles the changed files is configured
+  with -DCOVERAGE=ON".
+- If there is one, use it.
+- If there are several, ask the user which one to use, listing them with the
+  newest `compile_commands.json` first.
+
+`BUILD` below is the absolute path of the chosen directory. Name it in the
+report.
+
 ## Step 5: clang-tidy (if requested, run in parallel)
 
 If "clang-tidy" was in arguments:
@@ -295,11 +322,12 @@ In PR mode with a worktree review root, skip this step and report: "clang-tidy
 skipped: it needs a build of the PR. Check out the PR
 (`gh pr checkout <N>`), build, and re-run."
 
-Otherwise:
-1. Check for `build/compile_commands.json`. If missing, report that clang-tidy
-   requires a configured build directory and skip.
-2. For each changed `.cpp` file: `clang-tidy -p build/ FILEPATH 2>&1`
-3. Filter output to only warnings on lines in the diff.
+If the diff changes no `.cpp` file, skip this step and report: "clang-tidy
+skipped: the diff changes no .cpp file".
+
+Otherwise, with `BUILD` chosen as in "Build directory" above:
+1. For each changed `.cpp` file: `clang-tidy -p "$BUILD" FILEPATH 2>&1`
+2. Filter output to only warnings on lines in the diff.
 
 ## Step 6: Code Coverage (if requested, run in parallel)
 
