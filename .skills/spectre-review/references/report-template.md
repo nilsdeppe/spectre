@@ -7,6 +7,9 @@ Link to files and lines.
 ### SpECTRE Code Review
 
 **Reviewing**: [PR #N: title | local changes on branch `name`]
+[If local mode could not fetch upstream develop:]
+**Base**: local `develop` (could not fetch upstream `develop`; the diff may
+include commits that are already on upstream `develop`)
 **Files changed**: N (X C++, Y Python, Z CMake)
 **Math & tests review**: [ran (papers fetched: ...; not readable: ...) |
 skipped (no math or tests in the diff)]
