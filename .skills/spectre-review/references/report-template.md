@@ -52,10 +52,12 @@ elsewhere.
 [If coverage ran, or was requested and skipped:]
 #### Code Coverage (changed lines)
 [If it ran: "Build directory: `build-...`"]
-[Uncovered changed lines per file, "All changed lines are covered by tests.",
-or the reason it was skipped]
+[Uncovered changed lines per file, "All changed lines are covered by tests."
+(only if every changed file has coverage data), or the reason it was skipped]
 [Files with no test target: "Coverage not checked: file1.cpp, file2.hpp (no test
 target found)"]
+[Files without `DA` entries: "Coverage not checked: file3.hpp (no coverage
+data)"]
 ```
 
 Add "(unverified)" after the description of each finding that Step 8 could
