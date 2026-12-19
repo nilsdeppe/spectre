@@ -29,7 +29,6 @@
 #include "DataStructures/DataBox/TagName.hpp"
 #include "DataStructures/DataBox/TagTraits.hpp"
 #include "DataStructures/TaggedTuple.hpp"
-#include "Utilities/CleanupRoutine.hpp"
 #include "Utilities/ErrorHandling/Assert.hpp"
 #include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/ErrorHandling/StaticAssert.hpp"
@@ -62,9 +61,9 @@ class DataBox;
 /// `DataBoxType`.
 template <typename Tag, typename DataBoxType>
 using tag_is_retrievable =
-    tmpl::or_<std::is_same<Tag, ::Tags::DataBox>,
-              tmpl::any<typename DataBoxType::tags_list,
-                        std::is_base_of<tmpl::pin<Tag>, tmpl::_1>>>;
+    std::bool_constant<std::is_same_v<Tag, ::Tags::DataBox> or
+                       detail::matching_tags_info<
+                           Tag, typename DataBoxType::tags_list>::count != 0>;
 
 template <typename Tag, typename DataBoxType>
 constexpr bool tag_is_retrievable_v =
@@ -135,9 +134,53 @@ struct append_subitem_tags<Tag> {
   using type = tmpl::list<Tag>;
 };
 
+// The type lists below are written as single pack expansions rather than with
+// `tmpl::filter`/`tmpl::transform` and placeholder lambdas, which are much
+// more expensive to compile for the hundreds of tags in an executable's
+// DataBox.
+
+// The elements `T` of `List` for which `Predicate<T>::value` is true.
+template <template <typename> typename Predicate, typename List>
+struct filter_impl;
+
+template <template <typename> typename Predicate,
+          template <typename...> typename List, typename... Ts>
+struct filter_impl<Predicate, List<Ts...>> {
+  using type = tmpl::append<
+      List<>, tmpl::conditional_t<Predicate<Ts>::value, List<Ts>, List<>>...>;
+};
+
+template <template <typename> typename Predicate, typename List>
+using filter = typename filter_impl<Predicate, List>::type;
+
+template <typename Tag>
+using is_not_subitem_tag =
+    std::bool_constant<not tt::is_a_v<::Tags::Subitem, Tag>>;
+
 template <typename TagsList>
-using expand_subitems =
-    tmpl::flatten<tmpl::transform<TagsList, append_subitem_tags<tmpl::_1>>>;
+struct expand_subitems_impl;
+
+template <typename... Tags>
+struct expand_subitems_impl<tmpl::list<Tags...>> {
+  using type =
+      tmpl::append<tmpl::list<>, typename append_subitem_tags<Tags>::type...>;
+};
+
+template <typename TagsList>
+using expand_subitems = typename expand_subitems_impl<TagsList>::type;
+
+// The subitems of all the tags in `TagsList`, not including the tags
+// themselves.
+template <typename TagsList>
+struct subitems_of_impl;
+
+template <typename... Tags>
+struct subitems_of_impl<tmpl::list<Tags...>> {
+  using type = tmpl::append<tmpl::list<>, typename db::Subitems<Tags>::type...>;
+};
+
+template <typename TagsList>
+using subitems_of = typename subitems_of_impl<TagsList>::type;
 
 template <typename ComputeTag, typename ArgumentTag,
           typename FoundArgumentTagInBox>
@@ -155,32 +198,45 @@ struct report_missing_compute_item_argument<ComputeTag, ArgumentTag,
   using type = void;
 };
 
-template <typename TagsList, typename ComputeTag>
-struct create_compute_tag_argument_edges {
+template <typename TagsList, typename ComputeTag,
+          typename ArgumentTags = typename ComputeTag::argument_tags>
+struct create_compute_tag_argument_edges;
+
+template <typename TagsList, typename ComputeTag,
+          template <typename...> typename ArgumentTagsList,
+          typename... ArgumentTags>
+struct create_compute_tag_argument_edges<TagsList, ComputeTag,
+                                         ArgumentTagsList<ArgumentTags...>> {
 #ifdef SPECTRE_DEBUG
-  using argument_check_assertion = tmpl::transform<
-      typename ComputeTag::argument_tags,
-      report_missing_compute_item_argument<
-          tmpl::pin<ComputeTag>, tmpl::_1,
-          has_unique_matching_tag<tmpl::pin<TagsList>, tmpl::_1>>>;
+  using argument_check_assertion =
+      tmpl::list<typename report_missing_compute_item_argument<
+          ComputeTag, ArgumentTags,
+          typename has_unique_matching_tag<TagsList,
+                                           ArgumentTags>::type>::type...>;
 #endif  // SPECTRE_DEBUG
   // These edges record that a compute item's value depends on the
   // values of it's arguments.
-  using type = tmpl::transform<
-      typename ComputeTag::argument_tags,
-      tmpl::bind<tmpl::edge,
-                 tmpl::bind<first_matching_tag, tmpl::pin<TagsList>, tmpl::_1>,
-                 tmpl::pin<ComputeTag>>>;
+  using type = tmpl::list<
+      tmpl::edge<first_matching_tag<TagsList, ArgumentTags>, ComputeTag>...>;
 };
 
+template <typename Tag, typename EdgeList>
+constexpr bool is_source_of_an_edge_v = false;
+
+template <typename Tag, typename... Edges>
+constexpr bool is_source_of_an_edge_v<Tag, tmpl::list<Edges...>> =
+    (... or __is_same(Tag, typename Edges::source));
+
 template <typename TagsList, typename ImmutableItemTagsList>
-struct create_dependency_graph {
-  using immutable_item_argument_edges =
-      tmpl::join<tmpl::transform<ImmutableItemTagsList,
-                                 detail::create_compute_tag_argument_edges<
-                                     tmpl::pin<TagsList>, tmpl::_1>>>;
-  using type = immutable_item_argument_edges;
+struct create_dependency_graph;
+
+template <typename TagsList, typename... ImmutableItemTags>
+struct create_dependency_graph<TagsList, tmpl::list<ImmutableItemTags...>> {
+  using type =
+      tmpl::append<tmpl::list<>, typename create_compute_tag_argument_edges<
+                                     TagsList, ImmutableItemTags>::type...>;
 };
+
 }  // namespace detail
 
 /*!
@@ -208,25 +264,23 @@ class DataBox<tmpl::list<Tags...>> : public Access,
   /// A list of all the immutable item tags, including their subitems.
   /// Immutable items are compute tags and reference tags.
   using immutable_item_tags =
-      tmpl::filter<tags_list, db::is_immutable_item_tag<tmpl::_1>>;
+      detail::filter<db::is_immutable_item_tag, tags_list>;
 
   /// A list of all the immutable item tags used to create the DataBox
   ///
   /// \note This does not include subitems of immutable items
   using immutable_item_creation_tags =
-      tmpl::remove_if<immutable_item_tags, tt::is_a<::Tags::Subitem, tmpl::_1>>;
+      detail::filter<detail::is_not_subitem_tag, immutable_item_tags>;
 
   /// A list of all the mutable item tags, including their subitems
-  using mutable_item_tags =
-      tmpl::filter<tags_list, db::is_mutable_item_tag<tmpl::_1>>;
+  using mutable_item_tags = detail::filter<db::is_mutable_item_tag, tags_list>;
 
   /// A list of the expanded simple subitems, not including the main Subitem
   /// tags themselves.
   ///
   /// Specifically, if there is a `Variables<Tag0, Tag1>`, then this list would
   /// contain `Tag0, Tag1`.
-  using mutable_subitem_tags = tmpl::flatten<
-      tmpl::transform<mutable_item_tags, db::Subitems<tmpl::_1>>>;
+  using mutable_subitem_tags = detail::subitems_of<mutable_item_tags>;
 
   /// A list of all the mutable item tags used to create the DataBox
   ///
@@ -236,26 +290,23 @@ class DataBox<tmpl::list<Tags...>> : public Access,
 
   /// A list of all the mutable tags that have subitems
   using mutable_item_parent_tags =
-      tmpl::filter<mutable_item_creation_tags,
-                   tmpl::bind<detail::has_subitems, tmpl::_1>>;
+      detail::filter<detail::has_subitems, mutable_item_creation_tags>;
 
   /// A list of all the compute item tags
   using compute_item_tags =
-      tmpl::filter<immutable_item_tags, db::is_compute_tag<tmpl::_1>>;
+      detail::filter<db::is_compute_tag, immutable_item_tags>;
 
   /// A list of all the compute tags that have subitems
   using compute_item_parent_tags =
-      tmpl::filter<compute_item_tags,
-                   tmpl::bind<detail::has_subitems, tmpl::_1>>;
+      detail::filter<detail::has_subitems, compute_item_tags>;
 
   /// A list of all the reference tags
   using reference_item_tags =
-      tmpl::filter<immutable_item_tags, db::is_reference_tag<tmpl::_1>>;
+      detail::filter<db::is_reference_tag, immutable_item_tags>;
 
   /// A list of all the reference tags that have subitems
   using reference_item_parent_tags =
-      tmpl::filter<reference_item_tags,
-                   tmpl::bind<detail::has_subitems, tmpl::_1>>;
+      detail::filter<detail::has_subitems, reference_item_tags>;
 
   /// If it exists, the Parallel::Tags::MetavariablesImpl tag, otherwise
   /// NoSuchType
@@ -459,6 +510,19 @@ class DataBox<tmpl::list<Tags...>> : public Access,
         typename Subitems<ParentTag>::type{});
   }
 
+  // Unlocks the box after a `db::mutate` and resets dependent items. Takes
+  // a `void*` so it can be called by the non-template
+  // `detail::MutateCleanup`.
+  template <typename... MutatedTags>
+  static void unlock_and_reset_after_mutate(void* const box_ptr) {
+    auto& box = *static_cast<DataBox*>(box_ptr);
+    box.mutate_locked_box_ = false;
+    EXPAND_PACK_LEFT_TO_RIGHT(
+        box.template mutate_mutable_subitems<MutatedTags>());
+    EXPAND_PACK_LEFT_TO_RIGHT(
+        box.template reset_compute_items_after_mutate<MutatedTags>());
+  }
+
   constexpr void reset_all_subitems();
 
   /// Returns `true` if the compute tag was evaluated before reset, `false` if
@@ -615,18 +679,23 @@ std::map<std::string, size_t> DataBox<tmpl::list<Tags...>>::size_of_items()
 }
 
 namespace detail {
+// The index of `Tag` in `TagsList`, or the length of the list if it is not
+// present.
+template <typename Tag, typename TagsList>
+constexpr size_t index_in_tags_list = 0;
+
+template <typename Tag, typename... Tags>
+constexpr size_t index_in_tags_list<Tag, tmpl::list<Tags...>> =
+    tmpl2::index_of_first_true({__is_same(Tag, Tags)...});
+
 // This function exists so that the user can look at the template
 // arguments to find out what triggered the static_assert.
 template <typename ImmutableItemTag, typename ArgumentTag, typename TagsList>
 constexpr char check_immutable_item_tag_dependency() {
-  using immutable_item_tag_index = tmpl::index_of<TagsList, ImmutableItemTag>;
   static_assert(
       std::is_same_v<ArgumentTag, Parallel::Tags::Metavariables> or
-          tmpl::less<
-              tmpl::index_if<TagsList,
-                             std::is_same<tmpl::pin<ArgumentTag>, tmpl::_1>,
-                             immutable_item_tag_index>,
-              immutable_item_tag_index>::value,
+          index_in_tags_list<ArgumentTag, TagsList> <
+              index_in_tags_list<ImmutableItemTag, TagsList>,
       "The argument_tags of an immutable item tag must be added before itself. "
       "This is done to ensure no cyclic dependencies arise.  See the first and "
       "second template arguments of check_immutable_item_tag_dependency for "
@@ -652,12 +721,20 @@ SPECTRE_ALWAYS_INLINE constexpr void check_immutable_item_tag_dependencies_impl(
               ImmutableItemTag, ArgumentsTags, TagsList>()...);
 }
 
+template <typename TagsList, typename ArgumentTags>
+struct first_matching_tags;
+
+template <typename TagsList, template <typename...> typename ArgumentTagsList,
+          typename... ArgumentTags>
+struct first_matching_tags<TagsList, ArgumentTagsList<ArgumentTags...>> {
+  using type = tmpl::list<first_matching_tag<TagsList, ArgumentTags>...>;
+};
+
 template <typename ImmutableItemTag, typename TagsList>
 SPECTRE_ALWAYS_INLINE constexpr void check_immutable_item_tag_dependencies() {
   check_immutable_item_tag_dependencies_impl<ImmutableItemTag, TagsList>(
-      tmpl::transform<typename ImmutableItemTag::argument_tags,
-                      tmpl::bind<detail::first_matching_tag,
-                                 tmpl::pin<TagsList>, tmpl::_1>>{});
+      typename first_matching_tags<
+          TagsList, typename ImmutableItemTag::argument_tags>::type{});
 }
 }  // namespace detail
 
@@ -1145,15 +1222,10 @@ decltype(auto) mutate(Invokable&& invokable,
           "passed to the mutate function.");
     }
 
-    const CleanupRoutine unlock_box = [&box]() {
-      box->mutate_locked_box_ = false;
-      EXPAND_PACK_LEFT_TO_RIGHT(
-          box->template mutate_mutable_subitems<
-              detail::first_matching_tag<TagList, MutateTags>>());
-      EXPAND_PACK_LEFT_TO_RIGHT(
-          box->template reset_compute_items_after_mutate<
-              detail::first_matching_tag<TagList, MutateTags>>());
-    };
+    const detail::MutateCleanup unlock_box{
+        &DataBox<TagList>::template unlock_and_reset_after_mutate<
+            detail::first_matching_tag<TagList, MutateTags>...>,
+        box.get()};
     box->mutate_locked_box_ = true;
     return invokable(
         make_not_null(&box->template get_item<
@@ -1313,8 +1385,7 @@ auto& DataBox<tmpl::list<Tags...>>::get_mutable_reference() {
                       "Cannot extract references to items with subitems.");
 
   DEBUG_STATIC_ASSERT(
-      tmpl::none<edge_list, std::is_same<tmpl::pin<item_tag>,
-                                         tmpl::get_source<tmpl::_1>>>::value,
+      not detail::is_source_of_an_edge_v<item_tag, edge_list>,
       "Cannot extract references to items used by compute items.");
 
   return get_item<item_tag>().mutate();
@@ -1425,9 +1496,9 @@ namespace detail {
 template <class TagList>
 struct compute_dbox_type {
   using immutable_item_tags = detail::expand_subitems<
-      tmpl::filter<TagList, db::is_immutable_item_tag<tmpl::_1>>>;
-  using mutable_item_tags = detail::expand_subitems<
-      tmpl::filter<TagList, db::is_mutable_item_tag<tmpl::_1>>>;
+      detail::filter<db::is_immutable_item_tag, TagList>>;
+  using mutable_item_tags =
+      detail::expand_subitems<detail::filter<db::is_mutable_item_tag, TagList>>;
   using type = DataBox<tmpl::append<mutable_item_tags, immutable_item_tags>>;
 };
 }  // namespace detail
@@ -1630,15 +1701,9 @@ SPECTRE_ALWAYS_INLINE constexpr decltype(auto) mutate_apply(
                       const gsl::not_null<
                           tag_return_type<ReturnTags, BoxTags>*>...,
                       const_item_type<ArgumentTags, BoxTags>..., Args...>) {
-      return ::db::mutate<ReturnTags...>(
-          [](const gsl::not_null<
-                 tag_return_type<ReturnTags, BoxTags>*>... mutated_items,
-             const_item_type<ArgumentTags, BoxTags>... args_items,
-             decltype(std::forward<Args>(args))... l_args) {
-            return std::decay_t<F>::apply(mutated_items..., args_items...,
-                                          std::forward<Args>(l_args)...);
-          },
-          box, db::get<ArgumentTags>(*box)..., std::forward<Args>(args)...);
+      return ::db::mutate<ReturnTags...>(CallStaticApply<std::decay_t<F>>{},
+                                         box, db::get<ArgumentTags>(*box)...,
+                                         std::forward<Args>(args)...);
     } else if constexpr (
         ::tt::is_callable_v<
             F, const gsl::not_null<tag_return_type<ReturnTags, BoxTags>*>...,

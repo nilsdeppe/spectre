@@ -9,7 +9,6 @@
 #include "DataStructures/DataBox/DataBoxTag.hpp"
 #include "DataStructures/DataBox/IsApplyCallable.hpp"
 #include "DataStructures/DataBox/TagName.hpp"
-#include "Utilities/CleanupRoutine.hpp"
 #include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/ForceInline.hpp"
 #include "Utilities/Gsl.hpp"
@@ -18,6 +17,28 @@
 #include "Utilities/TypeTraits/IsCallable.hpp"
 
 namespace db {
+namespace detail {
+// Calls `cleanup(object)` when it goes out of scope. Used by `db::mutate`
+// instead of a `CleanupRoutine` holding a lambda: names of templates
+// instantiated on a lambda type contain the full signature of the enclosing
+// function (including the DataBox tags), which bloats debug info by gigabytes
+// in large executables, while this class is not a template.
+class MutateCleanup {
+ public:
+  MutateCleanup(void (*cleanup)(void*), void* object)
+      : cleanup_(cleanup), object_(object) {}
+  MutateCleanup(const MutateCleanup&) = delete;
+  MutateCleanup(MutateCleanup&&) = delete;
+  MutateCleanup& operator=(const MutateCleanup&) = delete;
+  MutateCleanup& operator=(MutateCleanup&&) = delete;
+  ~MutateCleanup() { cleanup_(object_); }
+
+ private:
+  void (*cleanup_)(void*);
+  void* object_;
+};
+}  // namespace detail
+
 /*!
  * \brief A class for retrieving items from a DataBox without needing to know
  * all the tags in the box.
@@ -49,6 +70,26 @@ class Access {
   virtual void mutate_mutable_subitems(const std::string& tag_name) = 0;
   virtual void reset_compute_items_after_mutate(
       const std::string& tag_name) = 0;
+
+  // Cleanup functions for `db::mutate`, called through a
+  // `detail::MutateCleanup`.
+  static void unlock_after_mutate(void* box) {
+    static_cast<Access*>(box)->unlock_box_after_mutate();
+  }
+
+  template <typename... MutateTags>
+  static void reset_after_mutate([[maybe_unused]] void* box) {
+    EXPAND_PACK_LEFT_TO_RIGHT(
+        static_cast<Access*>(box)
+            ->template reset_item_after_mutate<MutateTags>());
+  }
+
+  template <typename Tag>
+  void reset_item_after_mutate() {
+    static const std::string tag_name = pretty_type::get_name<Tag>();
+    mutate_mutable_subitems(tag_name);
+    reset_compute_items_after_mutate(tag_name);
+  }
 
   template <typename Tag>
   auto mutate() -> gsl::not_null<typename Tag::type*> {
@@ -85,29 +126,38 @@ decltype(auto) mutate(Invokable&& invokable, const gsl::not_null<Access*> box,
         "passed to the mutate function.");
   }
 
-  const CleanupRoutine unlock_box = [&box]() {
-    box->unlock_box_after_mutate();
-  };
+  const detail::MutateCleanup unlock_box{&Access::unlock_after_mutate,
+                                         box.get()};
 
   // Check that the arguments are fetchable before setting up the
   // cleanup so we don't trigger an error during stack unwinding.
   const std::tuple mutate_pointers{box->template mutate<MutateTags>()...};
 
-  const CleanupRoutine reset_post_mutate = [&box]() {
-    (void)box;
-    EXPAND_PACK_LEFT_TO_RIGHT([&box]() {
-      static const std::string tag_name = pretty_type::get_name<MutateTags>();
-      box->mutate_mutable_subitems(tag_name);
-      box->reset_compute_items_after_mutate(tag_name);
-    }());
-  };
-  return std::apply(
-      invokable,
-      std::tuple_cat(mutate_pointers,
-                     std::forward_as_tuple(std::forward<Args>(args)...)));
+  const detail::MutateCleanup reset_post_mutate{
+      &Access::template reset_after_mutate<MutateTags...>, box.get()};
+  // Call the invokable directly rather than through `std::apply`, which
+  // would instantiate several `std` helpers on the (often lambda) invokable
+  // type.
+  return invokable(
+      std::get<tmpl::index_of<tmpl::list<MutateTags...>, MutateTags>::value>(
+          mutate_pointers)...,
+      std::forward<Args>(args)...);
 }
 
 namespace detail {
+// Calls `F::apply` with the forwarded arguments. Used by `mutate_apply` instead
+// of a lambda: names of templates instantiated on a lambda type contain the
+// full signature of the enclosing function (including the DataBox tags), which
+// bloats debug info by gigabytes in large executables, while this type's name
+// only contains `F`.
+template <typename F>
+struct CallStaticApply {
+  template <typename... Ts>
+  decltype(auto) operator()(Ts&&... ts) const {
+    return F::apply(std::forward<Ts>(ts)...);
+  }
+};
+
 template <typename... ReturnTags, typename... ArgumentTags, typename F,
           typename... Args>
 SPECTRE_ALWAYS_INLINE constexpr decltype(auto) mutate_apply(
@@ -119,14 +169,9 @@ SPECTRE_ALWAYS_INLINE constexpr decltype(auto) mutate_apply(
   if constexpr (detail::is_apply_callable_v<
                     F, const gsl::not_null<typename ReturnTags::type*>...,
                     const_item_type<ArgumentTags, tmpl::list<>>..., Args...>) {
-    return ::db::mutate<ReturnTags...>(
-        [](const gsl::not_null<typename ReturnTags::type*>... mutated_items,
-           const_item_type<ArgumentTags, tmpl::list<>>... args_items,
-           decltype(std::forward<Args>(args))... l_args) {
-          return std::decay_t<F>::apply(mutated_items..., args_items...,
-                                        std::forward<Args>(l_args)...);
-        },
-        box, db::get<ArgumentTags>(*box)..., std::forward<Args>(args)...);
+    return ::db::mutate<ReturnTags...>(CallStaticApply<std::decay_t<F>>{}, box,
+                                       db::get<ArgumentTags>(*box)...,
+                                       std::forward<Args>(args)...);
   } else if constexpr (::tt::is_callable_v<
                            F,
                            const gsl::not_null<typename ReturnTags::type*>...,

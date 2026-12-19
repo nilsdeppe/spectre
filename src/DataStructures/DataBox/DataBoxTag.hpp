@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <type_traits>
 
@@ -46,22 +48,42 @@ struct metavars_tag_impl<TagsList, tmpl::list<>> {
   using type = NoSuchType;
 };
 
-template <typename TagList, typename Tag>
-using list_of_matching_tags = tmpl::conditional_t<
-    std::is_same_v<Tag, ::Tags::DataBox>, tmpl::list<::Tags::DataBox>,
-    tmpl::conditional_t<
-        std::is_same_v<Tag, Parallel::Tags::Metavariables>,
-        tmpl::list<Parallel::Tags::Metavariables>,
-        tmpl::filter<TagList, std::is_base_of<tmpl::pin<Tag>, tmpl::_1>>>>;
+// Number of tags in `TagList` that are `Tag` or derive from it, and the index
+// of the first one. This is equivalent to filtering `TagList` with
+// `std::is_base_of`, but uses the compiler builtin in a fold expression so no
+// class templates are instantiated per tag in the list. Looking up tags is
+// done for every tag retrieved from or mutated in every DataBox, so with
+// hundreds of tags per DataBox the brigand-based filter is a significant
+// fraction of the compile time of executables.
+template <typename Tag, typename TagList>
+struct matching_tags_info;
 
-template <typename Tag, typename TagList,
-          typename MatchingTagsList = list_of_matching_tags<TagList, Tag>>
+template <typename Tag, typename... Tags>
+struct matching_tags_info<Tag, tmpl::list<Tags...>> {
+  static constexpr size_t count =
+      (size_t{0} + ... + static_cast<size_t>(__is_base_of(Tag, Tags)));
+  static constexpr size_t first_index =
+      tmpl2::index_of_first_true({__is_base_of(Tag, Tags)...});
+};
+
+template <typename Tag>
+constexpr bool is_special_tag_v =
+    std::is_same_v<Tag, ::Tags::DataBox> or
+    std::is_same_v<Tag, Parallel::Tags::Metavariables>;
+
+template <typename Tag, typename TagList, bool IsSpecial, size_t Count>
 struct first_matching_tag_impl {
-  using type = tmpl::front<MatchingTagsList>;
+  using type =
+      tmpl::at_c<TagList, matching_tags_info<Tag, TagList>::first_index>;
+};
+
+template <typename Tag, typename TagList, size_t Count>
+struct first_matching_tag_impl<Tag, TagList, true, Count> {
+  using type = Tag;
 };
 
 template <typename Tag, typename TagList>
-struct first_matching_tag_impl<Tag, TagList, tmpl::list<>> {
+struct first_matching_tag_impl<Tag, TagList, false, 0> {
   static_assert(std::is_same<Tag, NoSuchType>::value,
                 "Could not find the DataBox tag in the list of DataBox tags. "
                 "The first template parameter of 'first_matching_tag_impl' is "
@@ -71,11 +93,13 @@ struct first_matching_tag_impl<Tag, TagList, tmpl::list<>> {
 };
 
 template <typename TagList, typename Tag>
-using first_matching_tag = typename first_matching_tag_impl<Tag, TagList>::type;
+constexpr size_t number_of_matching_tags =
+    is_special_tag_v<Tag> ? 1 : matching_tags_info<Tag, TagList>::count;
 
 template <typename TagList, typename Tag>
-constexpr auto number_of_matching_tags =
-    tmpl::size<list_of_matching_tags<TagList, Tag>>::value;
+using first_matching_tag = typename first_matching_tag_impl<
+    Tag, TagList, is_special_tag_v<Tag>,
+    number_of_matching_tags<TagList, Tag>>::type;
 
 template <typename TagList, typename Tag>
 struct has_unique_matching_tag
