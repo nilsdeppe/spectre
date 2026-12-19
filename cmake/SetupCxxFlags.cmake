@@ -157,6 +157,20 @@ set_property(TARGET SpectreFlags
   INTERFACE_COMPILE_OPTIONS
   $<$<COMPILE_LANGUAGE:CXX>:-ftemplate-backtrace-limit=0>)
 
+# Fold calls to std::move, std::forward, etc. in the frontend. GCC (>= 12)
+# already does this when optimizing, but not at -O0, so unoptimized builds emit
+# debug info for every instantiation of these functions. This substantially
+# reduces object size in Debug builds. Clang always treats these functions as
+# builtins and doesn't have this flag.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  create_cxx_flag_target("-ffold-simple-inlines" SpectreFoldSimpleInlines)
+  target_link_libraries(
+    SpectreFlags
+    INTERFACE
+    SpectreFoldSimpleInlines
+    )
+endif()
+
 # Increase bracket depth for fold expressions
 # (see also https://github.com/llvm/llvm-project/issues/48973)
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang"
