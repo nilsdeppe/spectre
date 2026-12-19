@@ -50,7 +50,7 @@
       avoid_name_collisions_ASSERT << std::setprecision(18) << std::scientific \
                                    << m; /* NOLINT */                          \
       abort_with_error_message(#a, __FILE__, __LINE__,                         \
-                               static_cast<const char*>(__PRETTY_FUNCTION__),  \
+                               static_cast<const char*>(__func__),             \
                                avoid_name_collisions_ASSERT.str());            \
     }                                                                          \
   } while (false)

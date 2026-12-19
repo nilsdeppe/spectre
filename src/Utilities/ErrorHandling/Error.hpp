@@ -20,19 +20,6 @@
 #include "Utilities/MakeString.hpp"
 #include "Utilities/System/Abort.hpp"
 
-namespace Error_detail {
-// You can't use ScopedFpeState (a non-literal type) in a constexpr
-// function, but you can call another function that uses it.
-template <typename ExceptionTypeToThrow, typename F>
-[[noreturn]] SPECTRE_ALWAYS_INLINE void abort_without_fpes(
-    const char* file, const int line, const char* const pretty_function,
-    F&& message) {
-  const ScopedFpeState disable_fpes(false);
-  abort_with_error_message<ExceptionTypeToThrow>(file, line, pretty_function,
-                                                 message());
-}
-}  // namespace Error_detail
-
 /*!
  * \ingroup ErrorHandlingGroup
  * \brief prints an error message to the standard error stream and aborts the
@@ -69,18 +56,23 @@ template <typename ExceptionTypeToThrow, typename F>
 // 20160415) can't figure out that the else branch and everything
 // after it is unreachable, causing warnings (and possibly suboptimal
 // code generation).
-#define SPECTRE_ERROR_ON_HOST(EXCEPTION_TYPE, m)                             \
-  do {                                                                       \
-    if (__builtin_is_constant_evaluated()) {                                 \
-      throw std::runtime_error("Failed");                                    \
-    } else {                                                                 \
-      Error_detail::abort_without_fpes<EXCEPTION_TYPE>(                      \
-          __FILE__, __LINE__, static_cast<const char*>(__PRETTY_FUNCTION__), \
-          [&]() -> std::string {                                             \
-            return MakeString{} << std::setprecision(18) << std::scientific  \
-                                << m;                                        \
-          });                                                                \
-    }                                                                        \
+#define SPECTRE_ERROR_ON_HOST(EXCEPTION_TYPE, m)                         \
+  do {                                                                   \
+    if (__builtin_is_constant_evaluated()) {                             \
+      throw std::runtime_error("Failed");                                \
+    } else {                                                             \
+      /* The ScopedFpeState temporary disables FPEs while the message */ \
+      /* is built and lives until the end of the full expression. The */ \
+      /* message is deliberately not passed as a lambda to a function */ \
+      /* template: names of templates instantiated on a lambda type   */ \
+      /* contain the full signature of the enclosing function, which  */ \
+      /* bloats debug info by gigabytes in large executables.         */ \
+      abort_with_error_message<EXCEPTION_TYPE>(                          \
+          __FILE__, __LINE__, static_cast<const char*>(__func__),        \
+          (static_cast<void>(ScopedFpeState{false}),                     \
+           std::string(MakeString{} << std::setprecision(18)             \
+                                    << std::scientific << m)));          \
+    }                                                                    \
   } while (false)
 
 #ifdef SPECTRE_KOKKOS
@@ -118,16 +110,16 @@ template <typename ExceptionTypeToThrow, typename F>
  * \brief Same as ERROR but does not print a backtrace. Intended to be used for
  * user errors, such as incorrect values in an input file.
  */
-#define SPECTRE_ERROR_NO_TRACE_ON_HOST(m)                                    \
-  do {                                                                       \
-    if (__builtin_is_constant_evaluated()) {                                 \
-      throw std::runtime_error("Failed");                                    \
-    } else {                                                                 \
-      const ScopedFpeState disable_fpes_ERROR(false);                        \
-      abort_with_error_message_no_trace(                                     \
-          __FILE__, __LINE__, static_cast<const char*>(__PRETTY_FUNCTION__), \
-          MakeString{} << std::setprecision(18) << std::scientific << m);    \
-    }                                                                        \
+#define SPECTRE_ERROR_NO_TRACE_ON_HOST(m)                                 \
+  do {                                                                    \
+    if (__builtin_is_constant_evaluated()) {                              \
+      throw std::runtime_error("Failed");                                 \
+    } else {                                                              \
+      const ScopedFpeState disable_fpes_ERROR(false);                     \
+      abort_with_error_message_no_trace(                                  \
+          __FILE__, __LINE__, static_cast<const char*>(__func__),         \
+          MakeString{} << std::setprecision(18) << std::scientific << m); \
+    }                                                                     \
   } while (false)
 
 #ifdef SPECTRE_KOKKOS

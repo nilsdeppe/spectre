@@ -172,20 +172,19 @@ KOKKOS_FUNCTION DeviceMessage& start_failure_message(const char* heading,
  * an `abort() `call. For us this is undefined behavior and needs to be
  * revisited before properly support SYCL.
  */
-#define SPECTRE_ABORT_ON_DEVICE(HEADING, DESCRIPTION, MESSAGE)                \
-  do {                                                                        \
-    if (::DeviceMessage_detail::claim_failure_message()) {                    \
-      ::DeviceMessage& device_message_ABORT_ON_DEVICE =                       \
-          ::DeviceMessage_detail::start_failure_message(HEADING, DESCRIPTION, \
-                                                        __FILE__, __LINE__);  \
-      device_message_ABORT_ON_DEVICE << MESSAGE; /* NOLINT */                 \
-      ::DeviceMessage_detail::finish_failure_message(                         \
-          device_message_ABORT_ON_DEVICE,                                     \
-          static_cast<const char*>(__PRETTY_FUNCTION__));                     \
-    }                                                                         \
-    ::DeviceMessage_detail::end_other_failing_thread(                         \
-        HEADING                                                               \
-        " in " __FILE__                                                       \
-        ":" SPECTRE_DEVICE_MESSAGE_STRINGIFY(__LINE__) " " DESCRIPTION);      \
+#define SPECTRE_ABORT_ON_DEVICE(HEADING, DESCRIPTION, MESSAGE)                 \
+  do {                                                                         \
+    if (::DeviceMessage_detail::claim_failure_message()) {                     \
+      ::DeviceMessage& device_message_ABORT_ON_DEVICE =                        \
+          ::DeviceMessage_detail::start_failure_message(HEADING, DESCRIPTION,  \
+                                                        __FILE__, __LINE__);   \
+      device_message_ABORT_ON_DEVICE << MESSAGE; /* NOLINT */                  \
+      ::DeviceMessage_detail::finish_failure_message(                          \
+          device_message_ABORT_ON_DEVICE, static_cast<const char*>(__func__)); \
+    }                                                                          \
+    ::DeviceMessage_detail::end_other_failing_thread(                          \
+        HEADING                                                                \
+        " in " __FILE__                                                        \
+        ":" SPECTRE_DEVICE_MESSAGE_STRINGIFY(__LINE__) " " DESCRIPTION);       \
   } while (false)
 #endif  // SPECTRE_KOKKOS
