@@ -1447,16 +1447,25 @@ namespace brigand
 {
   namespace detail
   {
-    template<template<class...> class List, typename... Elements, typename Functor>
-    constexpr Functor for_each_impl( type_<List<Elements...>>&&, Functor f )
-    {
-      return for_each_args( std::move(f), type_<Elements>()... );
+  template <typename List>
+  struct for_each_t;
+  template <template <class...> class List, typename... Elements>
+  struct for_each_t<List<Elements...>> {
+    // A single function template instantiated on the functor type, with
+    // no std::move/std::forward on it. Functors are often lambdas whose
+    // names contain the full signature of the enclosing function, and
+    // each instantiation named on them repeats that in the debug info.
+    template <typename Functor>
+    constexpr Functor operator()(Functor f) const {
+      (static_cast<void>(f(type_<Elements>())), ...);
+      return f;
     }
+  };
   }
-  template<typename List, typename Functor> constexpr Functor for_each( Functor f )
-  {
-    return detail::for_each_impl( type_<List>{}, std::move(f) );
-  }
+  // A variable template rather than a function template so that
+  // `for_each<List>(f)` instantiates only `for_each_t<List>::operator()`.
+  template <typename List>
+  inline constexpr detail::for_each_t<List> for_each{};
 }
 namespace brigand
 {

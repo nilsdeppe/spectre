@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <type_traits>
+#include <utility>
 #include <variant>
 
 #include "Utilities/TmplDigraph.hpp"
@@ -553,6 +554,27 @@ using flat_any = std::integral_constant<
  */
 template <bool... Bs>
 constexpr bool flat_any_v = flat_any<Bs...>::value;
+
+/*!
+ * \ingroup UtilitiesGroup
+ * \brief The index of the first `true` in `values`, or `values.size()` if
+ * there is none.
+ *
+ * \details Useful for finding the position of a type in a parameter pack
+ * with a single pack expansion, e.g.
+ * `index_of_first_true({std::is_same_v<T, Ts>...})`, which is much cheaper to
+ * compile than recursive or `tmpl::index_if`-based lookups.
+ */
+constexpr size_t index_of_first_true(const std::initializer_list<bool> values) {
+  size_t index = 0;
+  for (const bool value : values) {
+    if (value) {
+      return index;
+    }
+    ++index;
+  }
+  return index;
+}
 }  // namespace tmpl2
 
 /*!
@@ -604,9 +626,12 @@ template <typename Sequence, typename Item>
 struct list_contains;
 
 /// \cond
+// The compiler builtin `__is_same` is used instead of `std::is_same_v` in
+// the pack expansions below because the latter instantiates a variable
+// template for every pair of types that is compared.
 template <template <typename...> typename L, typename... Items, typename Item>
 struct list_contains<L<Items...>, Item>
-    : bool_<(... or std::is_same_v<Items, Item>)> {};
+    : bool_<(... or __is_same(Items, Item))> {};
 /// \endcond
 }  // namespace lazy
 
@@ -619,15 +644,61 @@ template <typename Sequence, typename Item>
 constexpr bool list_contains_v = lazy::list_contains<Sequence, Item>::value;
 /// @}
 
+namespace detail {
+template <typename Item, typename... Items>
+using pack_contains = bool_<(... or __is_same(Item, Items))>;
+
+template <std::size_t Index, typename Item, typename... Items>
+constexpr bool is_first_occurrence =
+    tmpl2::index_of_first_true({__is_same(Item, Items)...}) == Index;
+
+// These are written as a single pack expansion each, rather than as a `fold`
+// over the list, so that they instantiate O(1) class templates instead of one
+// (growing) intermediate list per element.
+template <typename Sequence1, typename Sequence2>
+struct list_difference_impl;
+
+template <template <typename...> typename L1, typename... Items,
+          template <typename...> typename L2, typename... ItemsToRemove>
+struct list_difference_impl<L1<Items...>, L2<ItemsToRemove...>> {
+  using type =
+      append<L1<>,
+             std::conditional_t<pack_contains<Items, ItemsToRemove...>::value,
+                                L1<>, L1<Items>>...>;
+};
+
+template <typename List, typename Indices>
+struct remove_duplicates_impl;
+
+template <template <typename...> typename L, typename... Items,
+          std::size_t... Indices>
+struct remove_duplicates_impl<L<Items...>, std::index_sequence<Indices...>> {
+  using type =
+      append<L<>,
+             std::conditional_t<is_first_occurrence<Indices, Items, Items...>,
+                                L<Items>, L<>>...>;
+};
+
+template <typename List>
+struct make_remove_duplicates_impl;
+
+template <template <typename...> typename L, typename... Items>
+struct make_remove_duplicates_impl<L<Items...>> {
+  using type =
+      typename remove_duplicates_impl<L<Items...>,
+                                      std::index_sequence_for<Items...>>::type;
+};
+}  // namespace detail
+
 /// Obtain the elements of `Sequence1` that are not in `Sequence2`.
 template <typename Sequence1, typename Sequence2>
 using list_difference =
-    fold<Sequence2, Sequence1, lazy::remove<_state, _element>>;
+    typename detail::list_difference_impl<Sequence1, Sequence2>::type;
 
+/// Remove all but the first occurrence of each element of `List`.
 template <typename List>
-using remove_duplicates = fold<List, clear<List>,
-                               if_<lazy::list_contains<_state, _element>,
-                                   _state, bind<push_back, _state, _element>>>;
+using remove_duplicates =
+    typename detail::make_remove_duplicates_impl<List>::type;
 
 namespace detail {
 template <typename List>
